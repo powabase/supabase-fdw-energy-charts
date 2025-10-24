@@ -1,0 +1,8 @@
+package powabase:supabase-fdw-energy-charts@0.5.0;
+
+world energy-charts-fdw {
+    import supabase:wrappers/http@0.2.0;
+    import supabase:wrappers/stats@0.2.0;
+    import supabase:wrappers/utils@0.2.0;
+    export supabase:wrappers/routines@0.2.0;
+}
