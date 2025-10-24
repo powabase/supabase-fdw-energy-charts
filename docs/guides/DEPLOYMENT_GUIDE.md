@@ -26,7 +26,7 @@ Complete deployment guide for Energy Charts WASM FDW to Supabase.
 Copy these values for your migration:
 ```
 URL: https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm
-SHA256: ae5b469744d764c27c9dc0bae734280106de55f40e0cefe052727ebb1287f607
+SHA256: c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190
 Version: 0.5.0
 ```
 
@@ -66,7 +66,7 @@ CREATE SERVER IF NOT EXISTS energy_charts_server
     fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
     fdw_package_version '0.5.0',
-    fdw_package_checksum 'ae5b469744d764c27c9dc0bae734280106de55f40e0cefe052727ebb1287f607',
+    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
     api_url 'https://api.energy-charts.info'
   );
 
