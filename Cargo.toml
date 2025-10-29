@@ -1,6 +1,6 @@
 [package]
 name = "energy-charts-fdw"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "WASM Foreign Data Wrapper for Energy Charts API (Multi-Endpoint)"
 repository = "https://github.com/powabase/supabase-fdw-energy-charts"

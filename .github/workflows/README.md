@@ -6,7 +6,7 @@ This directory contains automated CI/CD workflows for the Energy Charts WASM FDW
 
 ### 1. `release.yml` - Production Release Automation
 
-**Trigger:** Push tags matching `v*` (e.g., `v0.5.0`)
+**Trigger:** Push tags matching `v*` (e.g., `v0.6.0`)
 
 **Purpose:** Automatically builds, validates, and releases WASM binaries to GitHub Releases
 
@@ -27,8 +27,8 @@ This directory contains automated CI/CD workflows for the Energy Charts WASM FDW
 
 **Usage:**
 ```bash
-git tag -a v0.5.0 -m "Release v0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Release v0.6.0"
+git push origin v0.6.0
 ```
 
 ---
@@ -127,12 +127,12 @@ world root {
 ```bash
 # 1. Ensure all changes committed
 git add .
-git commit -m "Release v0.5.0: Description"
+git commit -m "Release v0.6.0: Description"
 git push origin main
 
 # 2. Create and push tag
-git tag -a v0.5.0 -m "Release v0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Release v0.6.0"
+git push origin v0.6.0
 
 # 3. Monitor workflow
 # Visit: https://github.com/powabase/supabase-fdw-energy-charts/actions
@@ -144,17 +144,17 @@ Test with a release candidate first:
 
 ```bash
 # 1. Create RC tag
-git tag -a v0.5.0-rc1 -m "Release candidate v0.5.0-rc1"
-git push origin v0.5.0-rc1
+git tag -a v0.6.0-rc1 -m "Release candidate v0.6.0-rc1"
+git push origin v0.6.0-rc1
 
 # 2. Workflow runs, creates pre-release
 # 3. Test the binary in Supabase
 
 # 4. If successful, create final release
-git tag -d v0.5.0-rc1                  # Delete local
-git push origin :refs/tags/v0.5.0-rc1  # Delete remote
-git tag -a v0.5.0 -m "Release v0.5.0"
-git push origin v0.5.0
+git tag -d v0.6.0-rc1                  # Delete local
+git push origin :refs/tags/v0.6.0-rc1  # Delete remote
+git tag -a v0.6.0 -m "Release v0.6.0"
+git push origin v0.6.0
 ```
 
 ---
@@ -164,7 +164,7 @@ git push origin v0.5.0
 The workflow auto-generates comprehensive release notes:
 
 ```markdown
-## Energy Charts WASM FDW v0.5.0
+## Energy Charts WASM FDW v0.6.0
 
 **Binary Size:** 114 KB
 **SHA256:** `6e146e1bb90df5bf4c90d5d6bf3a227111794188960fc274c87a31107d5ae206`
@@ -329,5 +329,5 @@ permissions:
 ---
 
 **Last Updated:** October 23, 2025
-**Workflow Version:** v0.5.0
+**Workflow Version:** v0.6.0
 **Maintainer:** Christian Fuerst

@@ -37,7 +37,7 @@ use bindings::{
 **File:** `wit/world.wit`
 
 ```wit
-package powabase:supabase-fdw-energy-charts@0.5.0;
+package powabase:supabase-fdw-energy-charts@0.6.0;
 
 world energy-charts-fdw {
     import supabase:wrappers/http@0.2.0;

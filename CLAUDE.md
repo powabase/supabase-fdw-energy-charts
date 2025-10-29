@@ -10,11 +10,12 @@ This wrapper follows the WASM FDW architecture required for hosted Supabase inst
 
 ## Project Status
 
-**✅ v0.5.0 - Production Ready & Tested**
+**✅ v0.6.0 - Production Ready & Tested** ⚠️ **BREAKING CHANGES**
 
-- **Current Version:** v0.5.0 (October 23, 2025)
-- **WASM Binary:** 115 KB optimized
-- **SHA256:** `c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190`
+- **Current Version:** v0.6.0 (October 29, 2025)
+- **WASM Binary:** 114 KB optimized
+- **SHA256:** See [GitHub Releases](https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0)
+- **Breaking Changes:** All column names changed - see [MIGRATION.md](MIGRATION.md)
 - **Endpoints:** 6 production-ready endpoints
 - **Columns:** 26 total across all endpoints
 - ✅ Supabase v2 API best practices
@@ -37,7 +38,7 @@ This wrapper follows the WASM FDW architecture required for hosted Supabase inst
 |----------|------|-----------|----------|---------|
 | **signal** | 96 | Time series | 🚦 Traffic light system for optimal energy usage | v0.2.0 |
 | **price** | 96 | Time series | 💰 Day-ahead electricity prices (EUR/MWh) | v0.2.0 |
-| **ren_share_forecast** | 96 | Time series | 🌱 Renewable energy share forecast with breakdown | v0.2.0 |
+| **renewable_share_forecast** | 96 | Time series | 🌱 Renewable energy share forecast with breakdown | v0.2.0 |
 | **public_power** | 96-1,632 | Time series | ⚡ Actual power production by source (17 types) | v0.3.0 |
 | **installed_power** | 1-1,241 | Historical | 🏭 Installed capacity data with sparse arrays | v0.3.0 |
 | **public_power_forecast** | 96 | Time series | 🔮 Renewable power forecasts (solar/wind) | v0.5.0 |
@@ -198,10 +199,9 @@ for production_type in types {
 CREATE SERVER energy_charts_server
   FOREIGN DATA WRAPPER wasm_wrapper
   OPTIONS (
-    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
+    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
-    fdw_package_version '0.5.0',
-    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
+    fdw_package_version '0.6.0',
     api_url 'https://api.energy-charts.info'
   );
 
@@ -210,8 +210,8 @@ CREATE SCHEMA IF NOT EXISTS fdw_energy_charts;
 
 -- Create foreign table (example: signal endpoint)
 CREATE FOREIGN TABLE fdw_energy_charts.signal (
-  unix_seconds bigint,
-  share numeric,
+  observed_at timestamptz,
+  renewable_share_percent numeric,
   signal integer,
   country text,
   postal_code text
@@ -229,12 +229,12 @@ SELECT * FROM fdw_energy_charts.signal WHERE country = 'de' LIMIT 5;
 -- Get renewable energy traffic signal
 SELECT * FROM fdw_energy_charts.signal LIMIT 5;
 
--- Check electricity prices
+-- Check electricity prices (native TIMESTAMPTZ!)
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  price as eur_per_mwh
+  observed_at as time,
+  price_eur_per_mwh as eur_per_mwh
 FROM fdw_energy_charts.price
-WHERE bzn = 'DE-LU'
+WHERE bidding_zone_code = 'DE-LU'
 LIMIT 10;
 
 -- Get actual power production (IN clause → 2 API calls)
@@ -242,27 +242,28 @@ SELECT
   production_type,
   ROUND(AVG(power_mw), 0) as avg_power_mw
 FROM fdw_energy_charts.public_power
-WHERE production_type IN ('Solar', 'Wind')
+WHERE country = 'de'
+  AND production_type IN ('Solar', 'Wind onshore')
 GROUP BY production_type;
 
--- Compare forecast vs actual
+-- Compare forecast vs actual (native TIMESTAMPTZ JOIN!)
 WITH forecast AS (
-  SELECT unix_seconds, forecast_mw
+  SELECT forecast_at, forecast_mw
   FROM fdw_energy_charts.public_power_forecast
-  WHERE production_type = 'solar'
+  WHERE country = 'de' AND production_type = 'solar'
 ),
 actual AS (
-  SELECT unix_seconds, power_mw
+  SELECT observed_at, power_mw
   FROM fdw_energy_charts.public_power
-  WHERE production_type = 'Solar'
+  WHERE country = 'de' AND production_type = 'Solar'
 )
 SELECT
-  TO_TIMESTAMP(f.unix_seconds) as time,
+  f.forecast_at as time,
   ROUND(f.forecast_mw, 1) as forecast_mw,
   ROUND(a.power_mw, 1) as actual_mw,
   ROUND(a.power_mw - f.forecast_mw, 1) as error_mw
 FROM forecast f
-LEFT JOIN actual a ON f.unix_seconds = a.unix_seconds
+LEFT JOIN actual a ON f.forecast_at = a.observed_at  -- Native TIMESTAMPTZ join!
 LIMIT 10;
 ```
 

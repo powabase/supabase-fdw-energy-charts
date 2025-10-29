@@ -1,30 +1,36 @@
 # Public Power Endpoint
 
 **Endpoint:** `public_power`
-**Status:** ✅ Production Ready (v0.3.0)
+**Status:** ✅ Production Ready (v0.6.0)
 **API:** https://api.energy-charts.info/public_power
 
 Real-time power generation by production type. Returns flattened time-series data.
+
+⚠️ **v0.6.0 Breaking Changes**: Column names changed for standards compliance. See [MIGRATION.md](../../MIGRATION.md).
 
 ## Schema
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.public_power (
-  unix_seconds bigint,
+  observed_at timestamp with time zone,
   production_type text,
-  power_mw numeric
+  power_mw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'public_power', rowid_column 'unix_seconds');
+OPTIONS (object 'public_power');
 ```
 
 ## Columns
 
 | Column | Type | Description | Values |
 |--------|------|-------------|--------|
-| `unix_seconds` | bigint | Unix timestamp (15-min intervals) | Required |
+| `observed_at` | timestamptz | Observation timestamp (15-min intervals) | Native PostgreSQL timestamp with timezone |
 | `production_type` | text | Energy source (Solar, Wind, etc.) | Required |
 | `power_mw` | numeric | Power output in MW | Can be negative |
+| `country` | text | Country code | Required, default: 'de' |
+
+**Note**: v0.6.0 uses native TIMESTAMPTZ, enabling temporal operations like `INTERVAL`, `EXTRACT`, and date arithmetic.
 
 ### Production Types (17)
 
@@ -40,6 +46,7 @@ OPTIONS (object 'public_power', rowid_column 'unix_seconds');
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
+| `country` | text | No | 'de' | Country code (de, fr, dk, etc.) |
 | `production_type` | text | No | All types | Filter by energy source |
 
 **Supports:** `=` operator and `IN` clause for multiple types
@@ -49,14 +56,17 @@ OPTIONS (object 'public_power', rowid_column 'unix_seconds');
 ```sql
 -- Single production type (96 rows)
 SELECT * FROM fdw_energy_charts.public_power
-WHERE production_type = 'Solar';
+WHERE country = 'de'
+  AND production_type = 'Solar';
 
 -- Multiple types with IN clause (192 rows = 96 × 2)
 SELECT * FROM fdw_energy_charts.public_power
-WHERE production_type IN ('Solar', 'Wind');
+WHERE country = 'de'
+  AND production_type IN ('Solar', 'Wind onshore');
 
--- All production types (1,632 rows = 96 × 17)
-SELECT * FROM fdw_energy_charts.public_power;
+-- All production types (up to 1,632 rows = 96 × 17)
+SELECT * FROM fdw_energy_charts.public_power
+WHERE country = 'de';
 
 -- Aggregate by type
 SELECT

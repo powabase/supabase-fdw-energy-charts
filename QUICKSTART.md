@@ -2,6 +2,8 @@
 
 Get Energy Charts data in your Supabase database in 3 minutes.
 
+⚠️ **v0.6.0 has breaking changes** - see [MIGRATION.md](MIGRATION.md) to upgrade from v0.5.0.
+
 ## Prerequisites
 
 - Existing Supabase project (local or hosted)
@@ -25,12 +27,12 @@ CREATE FOREIGN DATA WRAPPER IF NOT EXISTS wasm_wrapper
 CREATE SERVER energy_charts_server
   FOREIGN DATA WRAPPER wasm_wrapper
   OPTIONS (
-    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
+    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
-    fdw_package_version '0.5.0',
-    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
+    fdw_package_version '0.6.0',
     api_url 'https://api.energy-charts.info'
   );
+-- Get SHA256 checksum from: https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
 ```
 
 ## Step 2: Create Foreign Table
@@ -43,14 +45,14 @@ CREATE SCHEMA IF NOT EXISTS fdw_energy_charts;
 
 -- Create signal table (renewable energy traffic light)
 CREATE FOREIGN TABLE fdw_energy_charts.signal (
-  unix_seconds bigint,
-  share numeric,
+  observed_at timestamp with time zone,
+  renewable_share_percent numeric,
   signal integer,
   country text,
   postal_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'signal', rowid_column 'unix_seconds');
+OPTIONS (object 'signal');
 ```
 
 ## Step 3: Query Data
@@ -58,8 +60,8 @@ OPTIONS (object 'signal', rowid_column 'unix_seconds');
 ```sql
 -- Get current renewable energy signal for Germany
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  share as renewable_pct,
+  observed_at as time,  -- Native TIMESTAMPTZ!
+  renewable_share_percent as renewable_pct,
   CASE signal
     WHEN 2 THEN '🟢 Green - Use energy now'
     WHEN 1 THEN '🟡 Yellow - OK to use'
@@ -67,7 +69,7 @@ SELECT
   END as recommendation
 FROM fdw_energy_charts.signal
 WHERE country = 'de'
-ORDER BY unix_seconds DESC
+  AND observed_at > NOW() - INTERVAL '4 hours'  -- Native temporal operations!
 LIMIT 5;
 ```
 
@@ -79,53 +81,54 @@ LIMIT 5;
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.signal (
-  unix_seconds bigint,
-  share numeric,
+  observed_at timestamp with time zone,
+  renewable_share_percent numeric,
   signal integer,
   country text,
   postal_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'signal', rowid_column 'unix_seconds');
+OPTIONS (object 'signal');
 ```
 
 ### 2. Price (Electricity Prices)
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.price (
-  unix_seconds bigint,
-  price numeric,
-  bzn text
+  observed_at timestamp with time zone,
+  price_eur_per_mwh numeric,
+  bidding_zone_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'price', rowid_column 'unix_seconds');
+OPTIONS (object 'price');
 ```
 
 ### 3. Renewable Share Forecast
 
 ```sql
-CREATE FOREIGN TABLE fdw_energy_charts.ren_share_forecast (
-  unix_seconds bigint,
-  ren_share numeric,
-  solar_share numeric,
-  wind_onshore_share numeric,
-  wind_offshore_share numeric,
-  other_res_share numeric
+CREATE FOREIGN TABLE fdw_energy_charts.renewable_share_forecast (
+  forecast_at timestamp with time zone,
+  renewable_share_percent numeric,
+  solar_share_percent numeric,
+  wind_onshore_share_percent numeric,
+  wind_offshore_share_percent numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'ren_share_forecast', rowid_column 'unix_seconds');
+OPTIONS (object 'renewable_share_forecast');
 ```
 
 ### 4. Public Power (Actual Production)
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.public_power (
-  unix_seconds bigint,
+  observed_at timestamp with time zone,
   production_type text,
-  power_mw numeric
+  power_mw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'public_power', rowid_column 'unix_seconds');
+OPTIONS (object 'public_power');
 ```
 
 ### 5. Installed Power (Historical Capacity)
@@ -134,22 +137,24 @@ OPTIONS (object 'public_power', rowid_column 'unix_seconds');
 CREATE FOREIGN TABLE fdw_energy_charts.installed_power (
   data_year text,
   production_type text,
-  capacity_mw numeric
+  capacity_gw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'installed_power', rowid_column 'data_year');
+OPTIONS (object 'installed_power');
 ```
 
 ### 6. Public Power Forecast
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.public_power_forecast (
-  unix_seconds bigint,
+  forecast_at timestamp with time zone,
   production_type text,
-  forecast_mw numeric
+  forecast_mw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'public_power_forecast', rowid_column 'unix_seconds');
+OPTIONS (object 'public_power_forecast');
 ```
 
 ### Grant Permissions
@@ -198,10 +203,12 @@ psql postgresql://postgres:postgres@127.0.0.1:54322/postgres
 
 ## Version Info
 
-**Current Version:** v0.5.0
-**Released:** October 23, 2025
-**WASM Size:** 115 KB
+**Current Version:** v0.6.0 ⚠️ **BREAKING CHANGES**
+**Released:** October 29, 2025
+**WASM Size:** 114 KB
 **Endpoints:** 6
 **Supabase Wrappers:** v0.5.3+
+
+See [MIGRATION.md](MIGRATION.md) to upgrade from v0.5.0.
 
 Need help? Check [issues](https://github.com/powabase/supabase-fdw-energy-charts/issues) or see [full documentation](README.md).

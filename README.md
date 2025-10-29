@@ -2,6 +2,8 @@
 
 WebAssembly Foreign Data Wrapper for PostgreSQL enabling SQL queries against the Energy Charts API.
 
+⚠️ **v0.6.0 Breaking Changes**: All column names changed for standards compliance. See [MIGRATION.md](MIGRATION.md) for upgrade guide.
+
 ## Overview
 
 This wrapper allows you to query renewable energy data from [Energy Charts](https://api.energy-charts.info) using standard SQL:
@@ -16,25 +18,29 @@ A standalone WASM FDW that can be used with any Supabase project.
 
 ## Features
 
-- ✅ **6 Production Endpoints** - signal, price, ren_share_forecast, public_power, installed_power, public_power_forecast
+- ✅ **6 Production Endpoints** - signal, price, renewable_share_forecast, public_power, installed_power, public_power_forecast
 - ✅ **26 Columns** across all endpoints
-- ✅ **115 KB Optimized Binary** - Fast download and execution
+- ✅ **Native TIMESTAMPTZ** - Temporal types instead of BIGINT (NEW in v0.6.0)
+- ✅ **114 KB Optimized Binary** - Fast download and execution
 - ✅ **WHERE Clause Pushdown** - Efficient API parameter translation
-- ✅ **Time Series Data** - 96-1,241 rows per query
+- ✅ **Time Series Data** - 96-1,632 rows per query
 - ✅ **WASM-Based** - Works on hosted Supabase (no native extensions needed)
 - ✅ **Multi-Request Architecture** - IN clause support with merged results
 - ✅ **Sub-2-Second Response** - Fast query execution
+- ✅ **100% Standards Compliant** - Matches Powabase database schema design standards
 
 ## Available Endpoints
 
-| Endpoint | Rows | Use Case | Version |
-|----------|------|----------|---------|
-| **signal** | 96 | 🚦 Traffic light system for optimal energy usage | v0.2.0 |
-| **price** | 96 | 💰 Day-ahead electricity prices (EUR/MWh) | v0.2.0 |
-| **ren_share_forecast** | 96 | 🌱 Renewable energy share forecast | v0.2.0 |
-| **public_power** | 96-1,632 | ⚡ Actual power production by source | v0.3.0 |
-| **installed_power** | 1-1,241 | 🏭 Historical installed capacity data | v0.3.0 |
-| **public_power_forecast** | 96 | 🔮 Renewable power forecasts (solar/wind) | v0.5.0 |
+| Endpoint | Rows | Use Case |
+|----------|------|----------|
+| **signal** | 96 | 🚦 Traffic light system for optimal energy usage |
+| **price** | 96 | 💰 Day-ahead electricity prices (EUR/MWh) |
+| **renewable_share_forecast** | 96 | 🌱 Renewable energy share forecast |
+| **public_power** | 96-1,632 | ⚡ Actual power production by source |
+| **installed_power** | 1-1,241 | 🏭 Historical installed capacity data |
+| **public_power_forecast** | 96 | 🔮 Renewable power forecasts (solar/wind) |
+
+See [RELEASES.md](RELEASES.md) for version history and release notes.
 
 ## Quick Start
 
@@ -63,72 +69,58 @@ cargo component build --release --target wasm32-unknown-unknown
 CREATE SERVER energy_charts_server
   FOREIGN DATA WRAPPER wasm_wrapper
   OPTIONS (
-    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
+    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/latest/download/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
-    fdw_package_version '0.5.0',
-    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
+    fdw_package_version '0.6.0',
     api_url 'https://api.energy-charts.info'
   );
+-- Get checksum from: https://github.com/powabase/supabase-fdw-energy-charts/releases/latest
 
 CREATE SCHEMA fdw_energy_charts;
 
 CREATE FOREIGN TABLE fdw_energy_charts.signal (
-  unix_seconds BIGINT,
-  share NUMERIC,
+  observed_at TIMESTAMPTZ,
+  renewable_share_percent NUMERIC,
   signal INTEGER,
-  substitute BOOLEAN,
-  deprecated BOOLEAN,
   country TEXT,
   postal_code TEXT
 )
 SERVER energy_charts_server
-OPTIONS (object 'signal', rowid_column 'unix_seconds');
+OPTIONS (object 'signal');
 ```
+
+**Note**: See [QUICKSTART.md](QUICKSTART.md) for complete schemas for all 6 endpoints.
 
 ## Usage Examples
 
 ```sql
--- Get renewable energy traffic signal (96 time points)
-SELECT * FROM fdw_energy_charts.signal LIMIT 5;
+-- Get renewable energy traffic signal
+SELECT * FROM fdw_energy_charts.signal
+WHERE country = 'de'
+LIMIT 5;
 
--- Check electricity prices for today
+-- Check electricity prices (native TIMESTAMPTZ!)
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  price as eur_per_mwh
+  observed_at as time,
+  price_eur_per_mwh
 FROM fdw_energy_charts.price
-WHERE bzn = 'DE-LU'
-ORDER BY unix_seconds
+WHERE bidding_zone_code = 'DE-LU'
+  AND observed_at > NOW() - INTERVAL '4 hours'  -- Native temporal operations!
 LIMIT 10;
 
--- Get actual power production by source (1,632 rows)
+-- Compare forecast vs actual renewable share (native TIMESTAMPTZ JOIN!)
 SELECT
-  production_type,
-  ROUND(AVG(power_mw), 0) as avg_power_mw
-FROM fdw_energy_charts.public_power
-WHERE production_type IN ('Solar', 'Wind')
-GROUP BY production_type;
-
--- Compare forecast vs actual renewable share
-SELECT
-  TO_TIMESTAMP(s.unix_seconds) as time,
-  ROUND(s.share, 1) as actual_share,
-  ROUND(f.ren_share, 1) as forecast_share
+  s.observed_at as time,
+  ROUND(s.renewable_share_percent, 1) as actual_pct,
+  ROUND(f.renewable_share_percent, 1) as forecast_pct
 FROM fdw_energy_charts.signal s
-JOIN fdw_energy_charts.ren_share_forecast f
-  ON s.unix_seconds = f.unix_seconds
+JOIN fdw_energy_charts.renewable_share_forecast f
+  ON s.observed_at = f.forecast_at  -- Native TIMESTAMPTZ join!
+WHERE s.country = 'de' AND f.country = 'de'
 LIMIT 10;
-
--- Find optimal charging windows (green signal + low price)
-SELECT
-  TO_TIMESTAMP(s.unix_seconds) as time,
-  s.signal,
-  s.share as renewable_pct,
-  p.price as eur_mwh
-FROM fdw_energy_charts.signal s
-JOIN fdw_energy_charts.price p ON s.unix_seconds = p.unix_seconds
-WHERE s.signal = 2 AND p.price < 50
-ORDER BY s.unix_seconds;
 ```
+
+**See [docs/reference/SQL_EXAMPLES.md](docs/reference/SQL_EXAMPLES.md) for 30+ more query examples.**
 
 ## Architecture
 

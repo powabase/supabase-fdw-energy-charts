@@ -28,8 +28,8 @@ SELECT * FROM fdw_energy_charts.signal WHERE country = 'de' LIMIT 1;
 **Symptom:**
 ```sql
 SELECT * FROM fdw_energy_charts.signal LIMIT 1;
--- unix_seconds | share | signal | country
--- NULL         | NULL  | NULL   | de
+-- observed_at | renewable_share_percent | signal | country | postal_code
+-- NULL        | NULL                    | NULL   | de      | NULL
 ```
 
 **Cause:** Wrong WASM binary (built with `wasm32-wasip1` instead of `wasm32-unknown-unknown`)
@@ -38,20 +38,21 @@ SELECT * FROM fdw_energy_charts.signal LIMIT 1;
 
 1. **Verify WASM URL and checksum:**
 ```bash
-curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm
+curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm
 # Should return: HTTP 200
 
 # Download and verify checksum
-curl -L https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm \
+curl -L https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm \
   -o /tmp/energy_charts_fdw.wasm
 shasum -a 256 /tmp/energy_charts_fdw.wasm
-# Should match: c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190
+# Compare with checksum at: https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
 ```
 
 2. **Update server with correct checksum:**
 ```sql
+-- Get checksum from: https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
 ALTER SERVER energy_charts_server OPTIONS (
-  SET fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190'
+  SET fdw_package_checksum '<checksum-from-release>'
 );
 ```
 
@@ -96,14 +97,14 @@ ERROR: server "energy_charts_server" does not exist
 -- Check if server exists
 SELECT * FROM pg_foreign_server WHERE srvname = 'energy_charts_server';
 
--- If missing, create it:
+-- If missing, create it (get checksum from release page):
 CREATE SERVER energy_charts_server
   FOREIGN DATA WRAPPER wasm_wrapper
   OPTIONS (
-    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
+    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
-    fdw_package_version '0.5.0',
-    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
+    fdw_package_version '0.6.0',
+    fdw_package_checksum '<checksum-from-https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0>',
     api_url 'https://api.energy-charts.info'
   );
 ```
@@ -155,7 +156,7 @@ ERROR: failed to load WASM module
 
 1. **Verify URL is accessible:**
 ```bash
-curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm
+curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm
 # Should return: HTTP 200
 ```
 
@@ -170,16 +171,17 @@ WHERE srvname = 'energy_charts_server';
 
 3. **Verify checksum:**
 ```bash
-curl -L https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm \
+curl -L https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm \
   -o /tmp/energy_charts_fdw.wasm && shasum -a 256 /tmp/energy_charts_fdw.wasm
-# Should match: c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190
+# Compare with checksum at: https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
 ```
 
 4. **Update server if needed:**
 ```sql
+-- Get checksum from: https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
 ALTER SERVER energy_charts_server OPTIONS (
-  SET fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
-  SET fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190'
+  SET fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm',
+  SET fdw_package_checksum '<checksum-from-release>'
 );
 ```
 
@@ -192,7 +194,7 @@ ALTER SERVER energy_charts_server OPTIONS (
 **Expected row counts:**
 - **signal**: 96 rows
 - **price**: 96 rows
-- **ren_share_forecast**: 96 rows
+- **renewable_share_forecast**: 96 rows
 - **public_power** (single type): 96 rows
 - **public_power** (IN clause with N types): 96 × N rows
 - **public_power** (no WHERE): 1,632 rows (96 × 17 types)
@@ -219,25 +221,25 @@ GROUP BY production_type;
 
 ---
 
-### Issue 7: Solar Share is NULL (ren_share_forecast)
+### Issue 7: Solar Share is NULL (renewable_share_forecast)
 
 **Symptom:**
 ```sql
-SELECT solar_share FROM fdw_energy_charts.ren_share_forecast LIMIT 10;
--- Some rows show NULL for solar_share
+SELECT solar_share_percent FROM fdw_energy_charts.renewable_share_forecast LIMIT 10;
+-- Some rows show NULL for solar_share_percent
 ```
 
 **Cause:** This is **expected behavior** - solar generation is impossible at night
 
 **Explanation:**
-- `solar_share` is NULL for nighttime hours (~22 out of 96 rows)
-- All other columns (`ren_share`, `wind_onshore_share`, etc.) are always present
+- `solar_share_percent` is NULL for nighttime hours (~22 out of 96 rows)
+- All other columns (`renewable_share_percent`, `wind_onshore_share_percent`, etc.) are always present
 
 **Solution:** Filter out nighttime rows if needed:
 ```sql
 SELECT *
-FROM fdw_energy_charts.ren_share_forecast
-WHERE solar_share IS NOT NULL;
+FROM fdw_energy_charts.renewable_share_forecast
+WHERE solar_share_percent IS NOT NULL;
 -- Returns only daytime hours (~74 rows)
 ```
 

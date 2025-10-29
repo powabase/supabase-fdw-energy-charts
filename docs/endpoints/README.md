@@ -1,9 +1,9 @@
 # Endpoints Overview - Energy Charts WASM FDW
 
-**Version:** v0.5.0
+**Version:** v0.6.0 ⚠️ **BREAKING CHANGES** - See [MIGRATION.md](../../MIGRATION.md)
 **Total Endpoints:** 6
 **Total Columns:** 26
-**Last Updated:** October 23, 2025
+**Last Updated:** October 29, 2025
 
 This directory contains detailed documentation for all Energy Charts WASM FDW endpoints.
 
@@ -15,10 +15,10 @@ This directory contains detailed documentation for all Energy Charts WASM FDW en
 |----------|------|-----------|---------|-------------|---------------|----------|
 | **[signal](signal.md)** | 96 | Time series | 5 | 15 min | 1.8 KB | 🚦 Traffic light system for optimal energy usage timing |
 | **[price](price.md)** | 96 | Time series | 3 | 15 min | 1.9 KB | 💰 Day-ahead electricity prices for cost optimization |
-| **[ren_share_forecast](ren-share-forecast.md)** | 96 | Time series | 6 | 15 min | 2.5 KB | 🌱 Renewable energy forecast with solar/wind breakdown |
-| **[public_power](public-power.md)** | 96-1,632 | Time series | 3 | 15 min | 2-12 KB | ⚡ Actual power production by source (17 types) |
-| **[installed_power](installed-power.md)** | 1-1,241 | Historical | 3 | Annual | 3-10 KB | 🏭 Historical installed capacity data with sparse arrays |
-| **[public_power_forecast](public-power-forecast.md)** | 96 | Time series | 3 | 15 min | 2.1 KB | 🔮 Renewable power forecasts (solar/wind) |
+| **[renewable_share_forecast](renewable-share-forecast.md)** | 96 | Time series | 6 | 15 min | 2.5 KB | 🌱 Renewable energy forecast with solar/wind breakdown |
+| **[public_power](public-power.md)** | 96-1,632 | Time series | 4 | 15 min | 2-12 KB | ⚡ Actual power production by source (17 types) |
+| **[installed_power](installed-power.md)** | 1-1,241 | Historical | 4 | Annual | 3-10 KB | 🏭 Historical installed capacity data with sparse arrays |
+| **[public_power_forecast](public-power-forecast.md)** | 96 | Time series | 4 | 15 min | 2.1 KB | 🔮 Renewable power forecasts (solar/wind) |
 
 ---
 
@@ -30,7 +30,7 @@ These endpoints provide current and near-future data updated every 15 minutes:
 
 - **signal** - Energy usage recommendations
 - **price** - Electricity pricing
-- **ren_share_forecast** - Renewable share predictions
+- **renewable_share_forecast** - Renewable share predictions
 - **public_power** - Current production levels
 - **public_power_forecast** - Production forecasts
 
@@ -45,16 +45,22 @@ These endpoints provide current and near-future data updated every 15 minutes:
 **Total: 26 columns across all endpoints**
 
 ### Common Columns (Appear in Multiple Endpoints)
-- `unix_seconds` - Timestamp (all 6 endpoints)
+- `observed_at` / `forecast_at` / `data_year` - Temporal columns (TIMESTAMPTZ or TEXT)
 - `production_type` - Energy source (3 endpoints)
+- `country` - Country code (5 endpoints)
 
-### Endpoint-Specific Columns
-- **signal:** `share`, `signal`, `country`, `postal_code`
-- **price:** `price`, `bzn`
-- **ren_share_forecast:** `ren_share`, `solar_share`, `wind_onshore_share`, `wind_offshore_share`, `other_res_share`
+### Endpoint-Specific Columns (v0.6.0)
+- **signal:** `renewable_share_percent`, `signal`, `postal_code`
+- **price:** `price_eur_per_mwh`, `bidding_zone_code`
+- **renewable_share_forecast:** `renewable_share_percent`, `solar_share_percent`, `wind_onshore_share_percent`, `wind_offshore_share_percent`
 - **public_power:** `power_mw`
-- **installed_power:** `capacity_mw`, `data_year`
+- **installed_power:** `capacity_gw`
 - **public_power_forecast:** `forecast_mw`
+
+**Key v0.6.0 Changes:**
+- All temporal columns now use native TIMESTAMPTZ (was BIGINT)
+- Unit suffixes added: `_percent`, `_eur_per_mwh`, `_gw`
+- No abbreviations: `bzn` → `bidding_zone_code`
 
 ---
 
@@ -92,13 +98,13 @@ SELECT * FROM fdw_energy_charts.public_power;  -- No WHERE clause
 ```sql
 -- Find optimal charging windows (green signal + low price)
 SELECT
-  s.unix_seconds,
+  s.observed_at,
   s.signal,
-  s.share as renewable_pct,
-  p.price as eur_mwh
+  s.renewable_share_percent as renewable_pct,
+  p.price_eur_per_mwh as eur_mwh
 FROM fdw_energy_charts.signal s
-JOIN fdw_energy_charts.price p ON s.unix_seconds = p.unix_seconds
-WHERE s.signal = 2 AND p.price < 50 AND p.bzn = 'DE-LU';
+JOIN fdw_energy_charts.price p ON s.observed_at = p.observed_at
+WHERE s.signal = 2 AND p.price_eur_per_mwh < 50 AND p.bidding_zone_code = 'DE-LU';
 ```
 
 ---
@@ -110,9 +116,9 @@ WHERE s.signal = 2 AND p.price < 50 AND p.bzn = 'DE-LU';
 - `postal_code` (optional)
 
 ### price
-- `bzn` (optional, default: 'DE-LU')
+- `bidding_zone_code` (optional, default: 'DE-LU')
 
-### ren_share_forecast
+### renewable_share_forecast
 - No WHERE clause parameters (always Germany)
 
 ### public_power
@@ -159,10 +165,10 @@ SELECT * FROM mv_signal_cache;
 |----------|----------------------|------------|
 | **EV Charging Optimization** | signal + price | JOIN |
 | **Smart Home Scheduling** | signal + public_power_forecast | JOIN |
-| **Cost Analysis** | price + ren_share_forecast | JOIN |
+| **Cost Analysis** | price + renewable_share_forecast | JOIN |
 | **Production Monitoring** | public_power + public_power_forecast | JOIN |
 | **Capacity Planning** | installed_power + public_power | Historical + Current |
-| **Renewable Forecasting** | ren_share_forecast + public_power_forecast | Multiple time series |
+| **Renewable Forecasting** | renewable_share_forecast + public_power_forecast | Multiple time series |
 
 ---
 
@@ -172,15 +178,15 @@ SELECT * FROM mv_signal_cache;
 
 ```sql
 SELECT
-  TO_TIMESTAMP(s.unix_seconds) as time,
+  s.observed_at as time,
   s.signal,
-  ROUND(s.share, 1) as renewable_pct,
-  ROUND(p.price, 2) as price_eur_mwh
+  ROUND(s.renewable_share_percent, 1) as renewable_pct,
+  ROUND(p.price_eur_per_mwh, 2) as price_eur_mwh
 FROM fdw_energy_charts.signal s
-JOIN fdw_energy_charts.price p ON s.unix_seconds = p.unix_seconds
+JOIN fdw_energy_charts.price p ON s.observed_at = p.observed_at
 WHERE s.signal = 2  -- Green signal
-  AND p.bzn = 'DE-LU'
-ORDER BY p.price ASC
+  AND p.bidding_zone_code = 'DE-LU'
+ORDER BY p.price_eur_per_mwh ASC
 LIMIT 5;
 ```
 
@@ -188,22 +194,22 @@ LIMIT 5;
 
 ```sql
 WITH forecast AS (
-  SELECT unix_seconds, forecast_mw
+  SELECT forecast_at, forecast_mw
   FROM fdw_energy_charts.public_power_forecast
   WHERE production_type = 'solar'
 ),
 actual AS (
-  SELECT unix_seconds, power_mw
+  SELECT observed_at, power_mw
   FROM fdw_energy_charts.public_power
   WHERE production_type = 'Solar'  -- Note: capitalized
 )
 SELECT
-  TO_TIMESTAMP(f.unix_seconds) as time,
+  f.forecast_at as time,
   ROUND(f.forecast_mw, 0) as forecast_mw,
   ROUND(a.power_mw, 0) as actual_mw,
   ROUND(100.0 * (a.power_mw - f.forecast_mw) / NULLIF(f.forecast_mw, 0), 1) as error_pct
 FROM forecast f
-LEFT JOIN actual a ON f.unix_seconds = a.unix_seconds
+LEFT JOIN actual a ON f.forecast_at = a.observed_at
 LIMIT 10;
 ```
 
@@ -232,7 +238,7 @@ ORDER BY avg_mw DESC;
 
 - **signal:** Always 96 rows
 - **price:** Always 96 rows
-- **ren_share_forecast:** Always 96 rows
+- **renewable_share_forecast:** Always 96 rows
 - **public_power (single type):** Always 96 rows
 - **public_power (IN clause):** 96 × N rows (N = number of types)
 - **installed_power:** 1-1,241 rows (depends on filters)
@@ -246,8 +252,8 @@ ORDER BY avg_mw DESC;
 - `postal_code` in signal: NULL unless explicitly filtered
 
 **Timestamp Intervals:**
-- Time series: 900 seconds (15 minutes) between rows
-- Verify: `unix_seconds - LAG(unix_seconds) = 900`
+- Time series: 15 minutes between rows
+- Verify: `observed_at - LAG(observed_at) = INTERVAL '15 minutes'`
 
 ---
 
@@ -256,7 +262,7 @@ ORDER BY avg_mw DESC;
 ### Version History
 
 - **v0.1.0:** signal endpoint only (7 columns)
-- **v0.2.0:** Added price, ren_share_forecast; cleaned signal schema (5 columns)
+- **v0.2.0:** Added price, renewable_share_forecast; cleaned signal schema (5 columns)
 - **v0.3.0:** Added public_power, installed_power
 - **v0.5.0:** Added public_power_forecast with IN clause support
 

@@ -21,18 +21,18 @@ Complete deployment guide for Energy Charts WASM FDW to Supabase.
 
 ## Step 1: Get FDW Release Info
 
-**Latest Release:** v0.5.0
+**Latest Release:** v0.6.0 ⚠️ **BREAKING CHANGES** - See [MIGRATION.md](../../MIGRATION.md)
 
 Copy these values for your migration:
 ```
-URL: https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm
-SHA256: c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190
-Version: 0.5.0
+URL: https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm
+SHA256: See https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0
+Version: 0.6.0
 ```
 
 Verify the URL is accessible:
 ```bash
-curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm
+curl -I https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm
 # Should return: HTTP 200
 ```
 
@@ -63,10 +63,10 @@ END $$;
 CREATE SERVER IF NOT EXISTS energy_charts_server
   FOREIGN DATA WRAPPER wasm_wrapper
   OPTIONS (
-    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.5.0/energy_charts_fdw.wasm',
+    fdw_package_url 'https://github.com/powabase/supabase-fdw-energy-charts/releases/download/v0.6.0/energy_charts_fdw.wasm',
     fdw_package_name 'powabase:supabase-fdw-energy-charts',
-    fdw_package_version '0.5.0',
-    fdw_package_checksum 'c9eb725afe719387c68dfc36d00037ce4946cea0333ef3824e146a750bb97190',
+    fdw_package_version '0.6.0',
+    fdw_package_checksum 'See https://github.com/powabase/supabase-fdw-energy-charts/releases/v0.6.0',
     api_url 'https://api.energy-charts.info'
   );
 
@@ -76,14 +76,14 @@ GRANT USAGE ON SCHEMA fdw_energy_charts TO postgres;
 
 -- Create foreign tables (example: signal endpoint)
 CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.signal (
-  unix_seconds bigint,
-  share numeric,
+  observed_at timestamptz,
+  renewable_share_percent numeric,
   signal integer,
   country text,
   postal_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'signal', rowid_column 'unix_seconds');
+OPTIONS (object 'signal');
 
 GRANT SELECT ON fdw_energy_charts.signal TO postgres;
 
@@ -173,51 +173,54 @@ To add more endpoints, create new foreign tables in a migration:
 ```sql
 -- Price endpoint
 CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.price (
-  unix_seconds bigint,
-  price numeric,
-  bzn text
+  observed_at timestamp with time zone,
+  price_eur_per_mwh numeric,
+  bidding_zone_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'price', rowid_column 'unix_seconds');
+OPTIONS (object 'price');
 
 -- Renewable share forecast
-CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.ren_share_forecast (
-  unix_seconds bigint,
-  ren_share numeric,
-  solar_share numeric,
-  wind_onshore_share numeric,
-  wind_offshore_share numeric,
-  other_res_share numeric
+CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.renewable_share_forecast (
+  forecast_at timestamp with time zone,
+  renewable_share_percent numeric,
+  solar_share_percent numeric,
+  wind_onshore_share_percent numeric,
+  wind_offshore_share_percent numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'ren_share_forecast', rowid_column 'unix_seconds');
+OPTIONS (object 'renewable_share_forecast');
 
 -- Public power
 CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.public_power (
-  unix_seconds bigint,
+  observed_at timestamp with time zone,
   production_type text,
-  power_mw numeric
+  power_mw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'public_power', rowid_column 'unix_seconds');
+OPTIONS (object 'public_power');
 
 -- Installed power
 CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.installed_power (
   data_year text,
   production_type text,
-  capacity_mw numeric
+  capacity_gw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'installed_power', rowid_column 'data_year');
+OPTIONS (object 'installed_power');
 
 -- Public power forecast
 CREATE FOREIGN TABLE IF NOT EXISTS fdw_energy_charts.public_power_forecast (
-  unix_seconds bigint,
+  forecast_at timestamp with time zone,
   production_type text,
-  forecast_mw numeric
+  forecast_mw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'public_power_forecast', rowid_column 'unix_seconds');
+OPTIONS (object 'public_power_forecast');
 
 -- Grant permissions
 GRANT SELECT ON ALL TABLES IN SCHEMA fdw_energy_charts TO postgres;
@@ -259,7 +262,7 @@ SELECT * FROM fdw_energy_charts.signal LIMIT 1;
 **Solution:**
 1. Verify WASM URL is correct
 2. Check checksum matches release
-3. Ensure version is v0.5.0 or later
+3. Ensure version is v0.6.0 or later
 4. See [Troubleshooting Guide](./TROUBLESHOOTING.md)
 
 ### Issue: Permission denied
@@ -336,8 +339,8 @@ The project includes automated GitHub Actions for releases:
 
 **Trigger a release:**
 ```bash
-git tag -a v0.5.0 -m "Release v0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Release v0.6.0"
+git push origin v0.6.0
 # Monitor at: https://github.com/powabase/supabase-fdw-energy-charts/actions
 ```
 

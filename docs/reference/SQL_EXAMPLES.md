@@ -9,8 +9,8 @@ Best query patterns for Energy Charts WASM FDW.
 ```sql
 -- Get current renewable signal
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  share as renewable_pct,
+  observed_at as time,
+  renewable_share_percent as renewable_pct,
   CASE signal
     WHEN 2 THEN 'Green - Best time'
     WHEN 1 THEN 'Yellow - OK'
@@ -18,7 +18,7 @@ SELECT
   END as recommendation
 FROM fdw_energy_charts.signal
 WHERE country = 'de'
-ORDER BY unix_seconds DESC
+ORDER BY observed_at DESC
 LIMIT 10;
 ```
 
@@ -27,12 +27,12 @@ LIMIT 10;
 ```sql
 -- Find 5 cheapest hours for energy consumption
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  ROUND(price, 2) as eur_mwh,
-  EXTRACT(HOUR FROM TO_TIMESTAMP(unix_seconds)) as hour
+  observed_at as time,
+  ROUND(price_eur_per_mwh, 2) as eur_mwh,
+  EXTRACT(HOUR FROM observed_at) as hour
 FROM fdw_energy_charts.price
-WHERE bzn = 'DE-LU'
-ORDER BY price ASC
+WHERE bidding_zone_code = 'DE-LU'
+ORDER BY price_eur_per_mwh ASC
 LIMIT 5;
 ```
 
@@ -41,12 +41,12 @@ LIMIT 5;
 ```sql
 -- Find hours with highest solar forecast (daytime only)
 SELECT
-  TO_TIMESTAMP(unix_seconds) as time,
-  ROUND(solar_share, 1) as solar_pct,
-  ROUND(ren_share, 1) as total_renewable_pct
-FROM fdw_energy_charts.ren_share_forecast
-WHERE solar_share IS NOT NULL  -- Exclude nighttime
-ORDER BY solar_share DESC
+  forecast_at as time,
+  ROUND(solar_share_percent, 1) as solar_pct,
+  ROUND(renewable_share_percent, 1) as total_renewable_pct
+FROM fdw_energy_charts.renewable_share_forecast
+WHERE solar_share_percent IS NOT NULL  -- Exclude nighttime
+ORDER BY solar_share_percent DESC
 LIMIT 10;
 ```
 
@@ -70,7 +70,7 @@ ORDER BY avg_mw DESC;
 -- Track solar capacity growth over time
 SELECT
   data_year,
-  ROUND(capacity_mw / 1000, 1) as capacity_gw
+  ROUND(capacity_gw, 1) as capacity_gw
 FROM fdw_energy_charts.installed_power
 WHERE production_type = 'Solar'
   AND data_year BETWEEN '2015' AND '2023'
@@ -91,6 +91,73 @@ GROUP BY production_type;
 
 ---
 
+## Native TIMESTAMPTZ Operations (v0.6.0+)
+
+All temporal columns are now native TIMESTAMPTZ, enabling powerful PostgreSQL date/time operations without conversions:
+
+### Interval Arithmetic
+
+```sql
+-- Get data from last 4 hours (no TO_TIMESTAMP needed!)
+SELECT observed_at, renewable_share_percent, signal
+FROM fdw_energy_charts.signal
+WHERE country = 'de'
+  AND observed_at > NOW() - INTERVAL '4 hours'
+ORDER BY observed_at DESC;
+
+-- Find tomorrow's morning forecast
+SELECT forecast_at, solar_share_percent
+FROM fdw_energy_charts.renewable_share_forecast
+WHERE forecast_at BETWEEN
+  DATE_TRUNC('day', NOW() + INTERVAL '1 day') + INTERVAL '6 hours'
+  AND DATE_TRUNC('day', NOW() + INTERVAL '1 day') + INTERVAL '12 hours'
+ORDER BY forecast_at;
+```
+
+### Native Time Extraction
+
+```sql
+-- Group by hour of day (no conversions!)
+SELECT
+  EXTRACT(HOUR FROM observed_at) as hour_of_day,
+  ROUND(AVG(renewable_share_percent), 1) as avg_renewable_pct,
+  COUNT(*) as samples
+FROM fdw_energy_charts.signal
+WHERE country = 'de'
+GROUP BY EXTRACT(HOUR FROM observed_at)
+ORDER BY hour_of_day;
+```
+
+### Timezone Operations
+
+```sql
+-- Convert to local timezone
+SELECT
+  observed_at AT TIME ZONE 'Europe/Berlin' as berlin_time,
+  price_eur_per_mwh
+FROM fdw_energy_charts.price
+WHERE bidding_zone_code = 'DE-LU'
+LIMIT 10;
+```
+
+### Direct TIMESTAMPTZ JOINs
+
+```sql
+-- Native join without conversions (cleaner + faster!)
+SELECT
+  s.observed_at,
+  s.renewable_share_percent,
+  p.price_eur_per_mwh
+FROM fdw_energy_charts.signal s
+JOIN fdw_energy_charts.price p ON s.observed_at = p.observed_at
+WHERE s.country = 'de'
+  AND p.bidding_zone_code = 'DE-LU'
+ORDER BY s.observed_at DESC
+LIMIT 10;
+```
+
+---
+
 ## Cross-Endpoint Queries
 
 ### Optimal Charging Windows (Signal + Price)
@@ -98,17 +165,17 @@ GROUP BY production_type;
 ```sql
 -- Find cheap AND green hours for EV charging
 SELECT
-  TO_TIMESTAMP(s.unix_seconds) as time,
+  s.observed_at as time,
   s.signal,
-  ROUND(s.share, 1) as renewable_pct,
-  ROUND(p.price, 2) as price_eur_mwh
+  ROUND(s.renewable_share_percent, 1) as renewable_pct,
+  ROUND(p.price_eur_per_mwh, 2) as price_eur_mwh
 FROM fdw_energy_charts.signal s
-JOIN fdw_energy_charts.price p ON s.unix_seconds = p.unix_seconds
+JOIN fdw_energy_charts.price p ON s.observed_at = p.observed_at
 WHERE s.signal = 2  -- Green signal only
-  AND p.price < 50  -- Below 50 EUR/MWh
+  AND p.price_eur_per_mwh < 50  -- Below 50 EUR/MWh
   AND s.country = 'de'
-  AND p.bzn = 'DE-LU'
-ORDER BY p.price ASC
+  AND p.bidding_zone_code = 'DE-LU'
+ORDER BY p.price_eur_per_mwh ASC
 LIMIT 10;
 ```
 
@@ -117,24 +184,24 @@ LIMIT 10;
 ```sql
 -- Compare solar forecast vs actual production
 WITH forecast AS (
-  SELECT unix_seconds, forecast_mw
+  SELECT forecast_at, forecast_mw
   FROM fdw_energy_charts.public_power_forecast
   WHERE production_type = 'solar'
 ),
 actual AS (
-  SELECT unix_seconds, power_mw
+  SELECT observed_at, power_mw
   FROM fdw_energy_charts.public_power
   WHERE production_type = 'Solar'  -- Note: capitalized in public_power
 )
 SELECT
-  TO_TIMESTAMP(f.unix_seconds) as time,
+  f.forecast_at as time,
   ROUND(f.forecast_mw, 0) as forecast_mw,
   ROUND(a.power_mw, 0) as actual_mw,
   ROUND(a.power_mw - f.forecast_mw, 0) as error_mw,
   ROUND(100.0 * (a.power_mw - f.forecast_mw) / NULLIF(f.forecast_mw, 0), 1) as error_pct
 FROM forecast f
-LEFT JOIN actual a ON f.unix_seconds = a.unix_seconds
-ORDER BY f.unix_seconds
+LEFT JOIN actual a ON f.forecast_at = a.observed_at
+ORDER BY f.forecast_at
 LIMIT 10;
 ```
 
@@ -148,7 +215,7 @@ WITH production AS (
   WHERE production_type = 'Solar'
 ),
 capacity AS (
-  SELECT capacity_mw as installed_mw
+  SELECT capacity_gw * 1000 as installed_mw
   FROM fdw_energy_charts.installed_power
   WHERE production_type = 'Solar'
     AND data_year = '2023'
@@ -166,10 +233,10 @@ CROSS JOIN capacity c;
 ```sql
 -- Complete real-time energy dashboard
 SELECT
-  TO_TIMESTAMP(s.unix_seconds) as time,
+  s.observed_at as time,
   s.signal,
-  ROUND(s.share, 1) as renewable_pct,
-  ROUND(p.price, 2) as price_eur_mwh,
+  ROUND(s.renewable_share_percent, 1) as renewable_pct,
+  ROUND(p.price_eur_per_mwh, 2) as price_eur_mwh,
   ROUND(pp.power_mw, 0) as solar_actual_mw,
   ROUND(pf.forecast_mw, 0) as solar_forecast_mw,
   CASE s.signal
@@ -179,16 +246,16 @@ SELECT
   END as recommendation
 FROM fdw_energy_charts.signal s
 JOIN fdw_energy_charts.price p
-  ON s.unix_seconds = p.unix_seconds
-  AND p.bzn = 'DE-LU'
+  ON s.observed_at = p.observed_at
+  AND p.bidding_zone_code = 'DE-LU'
 JOIN fdw_energy_charts.public_power pp
-  ON s.unix_seconds = pp.unix_seconds
+  ON s.observed_at = pp.observed_at
   AND pp.production_type = 'Solar'
 JOIN fdw_energy_charts.public_power_forecast pf
-  ON s.unix_seconds = pf.unix_seconds
+  ON s.observed_at = pf.forecast_at
   AND pf.production_type = 'solar'
 WHERE s.country = 'de'
-ORDER BY s.unix_seconds
+ORDER BY s.observed_at
 LIMIT 10;
 ```
 
@@ -244,12 +311,12 @@ SELECT * FROM mv_current_signal WHERE signal = 2;
 ```sql
 -- Hourly renewable share averages
 SELECT
-  DATE_TRUNC('hour', TO_TIMESTAMP(unix_seconds)) as hour,
-  ROUND(AVG(share), 1) as avg_renewable_pct,
+  DATE_TRUNC('hour', observed_at) as hour,
+  ROUND(AVG(renewable_share_percent), 1) as avg_renewable_pct,
   COUNT(*) as data_points
 FROM fdw_energy_charts.signal
 WHERE country = 'de'
-GROUP BY DATE_TRUNC('hour', TO_TIMESTAMP(unix_seconds))
+GROUP BY DATE_TRUNC('hour', observed_at)
 ORDER BY hour;
 ```
 
@@ -278,7 +345,7 @@ ORDER BY avg_mw DESC;
 SELECT
   signal,
   COUNT(*) as count,
-  ROUND(AVG(share), 1) as avg_renewable_pct,
+  ROUND(AVG(renewable_share_percent), 1) as avg_renewable_pct,
   ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) as pct_of_day
 FROM fdw_energy_charts.signal
 WHERE country = 'de'
@@ -309,18 +376,18 @@ GROUP BY production_type;
 ### Check Data Quality
 
 ```sql
--- Verify no unexpected NULLs (except solar_share at night)
+-- Verify no unexpected NULLs (except solar_share_percent at night)
 SELECT
   COUNT(*) as total_rows,
-  COUNT(unix_seconds) as has_timestamp,
-  COUNT(share) as has_share,
+  COUNT(observed_at) as has_timestamp,
+  COUNT(renewable_share_percent) as has_share,
   COUNT(signal) as has_signal
 FROM fdw_energy_charts.signal;
 
--- Verify timestamp intervals (should be 900 seconds = 15 minutes)
+-- Verify timestamp intervals (should be 15 minutes)
 SELECT
-  unix_seconds,
-  unix_seconds - LAG(unix_seconds) OVER (ORDER BY unix_seconds) as interval_seconds
+  observed_at,
+  observed_at - LAG(observed_at) OVER (ORDER BY observed_at) as interval
 FROM fdw_energy_charts.signal
 LIMIT 10;
 ```

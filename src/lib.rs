@@ -6,7 +6,7 @@
 // Supported endpoints:
 // - signal: Renewable energy traffic light (0=red, 1=yellow, 2=green)
 // - price: Day-ahead electricity prices (EUR/MWh)
-// - ren_share_forecast: Renewable energy share forecasts by source
+// - renewable_share_forecast: Renewable energy share forecasts by source
 // - public_power: Production power by type (solar, wind, fossil, etc.)
 // - installed_power: Historical installed capacity (2002-2030)
 // - public_power_forecast: Production forecasts by type (supports IN clause)
@@ -35,7 +35,7 @@ use bindings::{
 enum EndpointType {
     Signal,
     Price,
-    RenShareForecast,
+    RenewableShareForecast,
     PublicPower,
     InstalledPower,
     PublicPowerForecast,
@@ -47,7 +47,7 @@ impl EndpointType {
         match name {
             "signal" => Ok(EndpointType::Signal),
             "price" => Ok(EndpointType::Price),
-            "ren_share_forecast" => Ok(EndpointType::RenShareForecast),
+            "renewable_share_forecast" => Ok(EndpointType::RenewableShareForecast),
             "public_power" => Ok(EndpointType::PublicPower),
             "installed_power" => Ok(EndpointType::InstalledPower),
             "public_power_forecast" => Ok(EndpointType::PublicPowerForecast),
@@ -60,7 +60,7 @@ impl EndpointType {
         match self {
             EndpointType::Signal => "/signal",
             EndpointType::Price => "/price",
-            EndpointType::RenShareForecast => "/ren_share_forecast",
+            EndpointType::RenewableShareForecast => "/ren_share_forecast",
             EndpointType::PublicPower => "/public_power",
             EndpointType::InstalledPower => "/installed_power",
             EndpointType::PublicPowerForecast => "/public_power_forecast",
@@ -74,36 +74,36 @@ enum EndpointData {
     #[default]
     None,
     Signal {
-        unix_seconds: Vec<i64>,
-        share: Vec<f64>,
+        observed_at: Vec<i64>,
+        renewable_share_percent: Vec<f64>,
         signal: Vec<i32>,
     },
     Price {
-        unix_seconds: Vec<i64>,
-        price: Vec<f64>,
+        observed_at: Vec<i64>,
+        price_eur_per_mwh: Vec<f64>,
     },
-    RenShareForecast {
-        unix_seconds: Vec<i64>,
-        ren_share: Vec<f64>,
-        solar_share: Vec<f64>,
-        wind_onshore_share: Vec<f64>,
-        wind_offshore_share: Vec<f64>,
+    RenewableShareForecast {
+        forecast_at: Vec<i64>,
+        renewable_share_percent: Vec<f64>,
+        solar_share_percent: Vec<f64>,
+        wind_onshore_share_percent: Vec<f64>,
+        wind_offshore_share_percent: Vec<f64>,
     },
     PublicPower {
         // Flattened structure: store all rows pre-flattened
-        unix_seconds: Vec<i64>,
+        observed_at: Vec<i64>,
         production_type: Vec<String>,
         power_mw: Vec<f64>,
     },
     InstalledPower {
         // Flattened structure: year as string (not unix_seconds!)
-        year: Vec<String>,
+        data_year: Vec<String>,
         production_type: Vec<String>,
         capacity_gw: Vec<f64>,
     },
     PublicPowerForecast {
         // Flattened structure: multiple API calls merged into one result
-        unix_seconds: Vec<i64>,
+        forecast_at: Vec<i64>,
         production_type: Vec<String>,
         forecast_mw: Vec<f64>,
     },
@@ -114,12 +114,12 @@ impl EndpointData {
     fn row_count(&self) -> usize {
         match self {
             EndpointData::None => 0,
-            EndpointData::Signal { unix_seconds, .. } => unix_seconds.len(),
-            EndpointData::Price { unix_seconds, .. } => unix_seconds.len(),
-            EndpointData::RenShareForecast { unix_seconds, .. } => unix_seconds.len(),
-            EndpointData::PublicPower { unix_seconds, .. } => unix_seconds.len(),
-            EndpointData::InstalledPower { year, .. } => year.len(),
-            EndpointData::PublicPowerForecast { unix_seconds, .. } => unix_seconds.len(),
+            EndpointData::Signal { observed_at, .. } => observed_at.len(),
+            EndpointData::Price { observed_at, .. } => observed_at.len(),
+            EndpointData::RenewableShareForecast { forecast_at, .. } => forecast_at.len(),
+            EndpointData::PublicPower { observed_at, .. } => observed_at.len(),
+            EndpointData::InstalledPower { data_year, .. } => data_year.len(),
+            EndpointData::PublicPowerForecast { forecast_at, .. } => forecast_at.len(),
         }
     }
 
@@ -142,12 +142,12 @@ struct EnergyChartsFdw {
     /// Query parameters from WHERE clause
     country: String,
     postal_code: Option<String>,
-    bzn: String,                                  // Bidding zone for price endpoint
+    bidding_zone_code: String, // Bidding zone for price endpoint
     production_types_filter: Option<Vec<String>>, // For public_power_forecast filtering
     /// Current row index for iteration
     current_row: usize,
     /// Temporary accumulators for multi-request endpoints (public_power_forecast)
-    unix_seconds_accumulator: Vec<i64>,
+    forecast_at_accumulator: Vec<i64>,
     production_type_accumulator: Vec<String>,
     forecast_mw_accumulator: Vec<f64>,
 }
@@ -180,14 +180,18 @@ impl EnergyChartsFdw {
         // Map column name to data based on endpoint type and column name
         let cell = match &self.data {
             EndpointData::Signal {
-                unix_seconds,
-                share,
+                observed_at,
+                renewable_share_percent,
                 signal,
             } => {
                 match tgt_col_name.as_str() {
-                    // Use .get() for safe bounds checking
-                    "unix_seconds" => unix_seconds.get(row_idx).map(|&v| Cell::I64(v)),
-                    "share" => share.get(row_idx).map(|&v| Cell::Numeric(v)),
+                    // Convert unix seconds to PostgreSQL microseconds for TIMESTAMPTZ
+                    "observed_at" => observed_at
+                        .get(row_idx)
+                        .map(|&seconds| Cell::Timestamptz(seconds * 1_000_000)),
+                    "renewable_share_percent" => renewable_share_percent
+                        .get(row_idx)
+                        .map(|&v| Cell::Numeric(v)),
                     "signal" => signal.get(row_idx).map(|&v| Cell::I32(v)),
                     "country" => Some(Cell::String(self.country.clone())),
                     "postal_code" => self.postal_code.as_ref().map(|pc| Cell::String(pc.clone())),
@@ -200,14 +204,18 @@ impl EnergyChartsFdw {
                 }
             }
             EndpointData::Price {
-                unix_seconds,
-                price,
+                observed_at,
+                price_eur_per_mwh,
             } => {
                 match tgt_col_name.as_str() {
-                    // Use .get() for safe bounds checking
-                    "unix_seconds" => unix_seconds.get(row_idx).map(|&v| Cell::I64(v)),
-                    "price" => price.get(row_idx).map(|&v| Cell::Numeric(v)),
-                    "bzn" => Some(Cell::String(self.bzn.clone())),
+                    // Convert unix seconds to PostgreSQL microseconds for TIMESTAMPTZ
+                    "observed_at" => observed_at
+                        .get(row_idx)
+                        .map(|&seconds| Cell::Timestamptz(seconds * 1_000_000)),
+                    "price_eur_per_mwh" => {
+                        price_eur_per_mwh.get(row_idx).map(|&v| Cell::Numeric(v))
+                    }
+                    "bidding_zone_code" => Some(Cell::String(self.bidding_zone_code.clone())),
                     _ => {
                         return Err(format!(
                             "unknown column '{}' for price endpoint",
@@ -216,41 +224,49 @@ impl EnergyChartsFdw {
                     }
                 }
             }
-            EndpointData::RenShareForecast {
-                unix_seconds,
-                ren_share,
-                solar_share,
-                wind_onshore_share,
-                wind_offshore_share,
+            EndpointData::RenewableShareForecast {
+                forecast_at,
+                renewable_share_percent,
+                solar_share_percent,
+                wind_onshore_share_percent,
+                wind_offshore_share_percent,
             } => {
                 match tgt_col_name.as_str() {
-                    // Use .get() for safe bounds checking - returns None if index out of bounds
-                    "unix_seconds" => unix_seconds.get(row_idx).map(|&v| Cell::I64(v)),
-                    "ren_share" => ren_share.get(row_idx).map(|&v| Cell::Numeric(v)),
-                    "solar_share" => solar_share.get(row_idx).map(|&v| Cell::Numeric(v)),
-                    "wind_onshore_share" => {
-                        wind_onshore_share.get(row_idx).map(|&v| Cell::Numeric(v))
+                    // Convert unix seconds to PostgreSQL microseconds for TIMESTAMPTZ
+                    "forecast_at" => forecast_at
+                        .get(row_idx)
+                        .map(|&seconds| Cell::Timestamptz(seconds * 1_000_000)),
+                    "renewable_share_percent" => renewable_share_percent
+                        .get(row_idx)
+                        .map(|&v| Cell::Numeric(v)),
+                    "solar_share_percent" => {
+                        solar_share_percent.get(row_idx).map(|&v| Cell::Numeric(v))
                     }
-                    "wind_offshore_share" => {
-                        wind_offshore_share.get(row_idx).map(|&v| Cell::Numeric(v))
-                    }
+                    "wind_onshore_share_percent" => wind_onshore_share_percent
+                        .get(row_idx)
+                        .map(|&v| Cell::Numeric(v)),
+                    "wind_offshore_share_percent" => wind_offshore_share_percent
+                        .get(row_idx)
+                        .map(|&v| Cell::Numeric(v)),
                     "country" => Some(Cell::String(self.country.clone())),
                     _ => {
                         return Err(format!(
-                            "unknown column '{}' for ren_share_forecast endpoint",
+                            "unknown column '{}' for renewable_share_forecast endpoint",
                             tgt_col_name
                         ))
                     }
                 }
             }
             EndpointData::PublicPower {
-                unix_seconds,
+                observed_at,
                 production_type,
                 power_mw,
             } => {
                 match tgt_col_name.as_str() {
-                    // Use .get() for safe bounds checking
-                    "unix_seconds" => unix_seconds.get(row_idx).map(|&v| Cell::I64(v)),
+                    // Convert unix seconds to PostgreSQL microseconds for TIMESTAMPTZ
+                    "observed_at" => observed_at
+                        .get(row_idx)
+                        .map(|&seconds| Cell::Timestamptz(seconds * 1_000_000)),
                     "production_type" => production_type
                         .get(row_idx)
                         .map(|v| Cell::String(v.clone())),
@@ -265,13 +281,13 @@ impl EnergyChartsFdw {
                 }
             }
             EndpointData::InstalledPower {
-                year,
+                data_year,
                 production_type,
                 capacity_gw,
             } => {
                 match tgt_col_name.as_str() {
                     // Use .get() for safe bounds checking
-                    "year" => year.get(row_idx).map(|v| Cell::String(v.clone())),
+                    "data_year" => data_year.get(row_idx).map(|v| Cell::String(v.clone())),
                     "production_type" => production_type
                         .get(row_idx)
                         .map(|v| Cell::String(v.clone())),
@@ -286,13 +302,15 @@ impl EnergyChartsFdw {
                 }
             }
             EndpointData::PublicPowerForecast {
-                unix_seconds,
+                forecast_at,
                 production_type,
                 forecast_mw,
             } => {
                 match tgt_col_name.as_str() {
-                    // Use .get() for safe bounds checking
-                    "unix_seconds" => unix_seconds.get(row_idx).map(|&v| Cell::I64(v)),
+                    // Convert unix seconds to PostgreSQL microseconds for TIMESTAMPTZ
+                    "forecast_at" => forecast_at
+                        .get(row_idx)
+                        .map(|&seconds| Cell::Timestamptz(seconds * 1_000_000)),
                     "production_type" => production_type
                         .get(row_idx)
                         .map(|v| Cell::String(v.clone())),
@@ -335,9 +353,12 @@ impl EnergyChartsFdw {
                 url
             }
             EndpointType::Price => {
-                format!("{}{}?bzn={}", self.base_url, endpoint_path, self.bzn)
+                format!(
+                    "{}{}?bzn={}",
+                    self.base_url, endpoint_path, self.bidding_zone_code
+                )
             }
-            EndpointType::RenShareForecast => {
+            EndpointType::RenewableShareForecast => {
                 format!(
                     "{}{}?country={}",
                     self.base_url, endpoint_path, self.country
@@ -385,9 +406,12 @@ impl EnergyChartsFdw {
                 "Fetching Energy Charts signal: country={}, postal_code={:?}",
                 self.country, self.postal_code
             ),
-            EndpointType::Price => format!("Fetching Energy Charts price: bzn={}", self.bzn),
-            EndpointType::RenShareForecast => format!(
-                "Fetching Energy Charts ren_share_forecast: country={}",
+            EndpointType::Price => format!(
+                "Fetching Energy Charts price: bidding_zone_code={}",
+                self.bidding_zone_code
+            ),
+            EndpointType::RenewableShareForecast => format!(
+                "Fetching Energy Charts renewable_share_forecast: country={}",
                 self.country
             ),
             EndpointType::PublicPower => format!(
@@ -415,7 +439,7 @@ impl EnergyChartsFdw {
         // Special handling for multi-request endpoints
         if endpoint_type == EndpointType::PublicPowerForecast {
             // Clear accumulators
-            self.unix_seconds_accumulator.clear();
+            self.forecast_at_accumulator.clear();
             self.production_type_accumulator.clear();
             self.forecast_mw_accumulator.clear();
 
@@ -464,9 +488,9 @@ impl EnergyChartsFdw {
             }
 
             // Finalize accumulated data
-            let total_rows = self.unix_seconds_accumulator.len();
+            let total_rows = self.forecast_at_accumulator.len();
             self.data = EndpointData::PublicPowerForecast {
-                unix_seconds: self.unix_seconds_accumulator.drain(..).collect(),
+                forecast_at: self.forecast_at_accumulator.drain(..).collect(),
                 production_type: self.production_type_accumulator.drain(..).collect(),
                 forecast_mw: self.forecast_mw_accumulator.drain(..).collect(),
             };
@@ -507,8 +531,8 @@ impl EnergyChartsFdw {
                 EndpointType::Price => {
                     self.parse_price_response(&resp_json)?;
                 }
-                EndpointType::RenShareForecast => {
-                    self.parse_ren_share_forecast_response(&resp_json)?;
+                EndpointType::RenewableShareForecast => {
+                    self.parse_renewable_share_forecast_response(&resp_json)?;
                 }
                 EndpointType::PublicPower => {
                     self.parse_public_power_response(&resp_json)?;
@@ -552,10 +576,10 @@ impl EnergyChartsFdw {
             .and_then(|v| v.as_array())
             .ok_or("missing or invalid 'signal' array")?;
 
-        // Convert arrays to Rust vectors
-        let unix_seconds = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
+        // Convert arrays to Rust vectors with new field names
+        let observed_at = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
 
-        let share = share_arr.iter().filter_map(|v| v.as_f64()).collect();
+        let renewable_share_percent = share_arr.iter().filter_map(|v| v.as_f64()).collect();
 
         let signal = signal_arr
             .iter()
@@ -563,8 +587,8 @@ impl EnergyChartsFdw {
             .collect();
 
         self.data = EndpointData::Signal {
-            unix_seconds,
-            share,
+            observed_at,
+            renewable_share_percent,
             signal,
         };
 
@@ -583,23 +607,23 @@ impl EnergyChartsFdw {
             .and_then(|v| v.as_array())
             .ok_or("missing or invalid 'price' array")?;
 
-        // Convert arrays to Rust vectors
-        let unix_seconds = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
+        // Convert arrays to Rust vectors with new field names
+        let observed_at = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
 
-        let price = price_arr.iter().filter_map(|v| v.as_f64()).collect();
+        let price_eur_per_mwh = price_arr.iter().filter_map(|v| v.as_f64()).collect();
 
         self.data = EndpointData::Price {
-            unix_seconds,
-            price,
+            observed_at,
+            price_eur_per_mwh,
         };
 
         Ok(())
     }
 
-    /// Parse ren_share_forecast endpoint response
+    /// Parse renewable_share_forecast endpoint response
     /// Note: solar_share array is shorter (74 elements) than others (96) because no solar after sunset
     /// We return all 96 rows with NULL for missing solar values
-    fn parse_ren_share_forecast_response(&mut self, resp_json: &JsonValue) -> FdwResult {
+    fn parse_renewable_share_forecast_response(&mut self, resp_json: &JsonValue) -> FdwResult {
         let unix_seconds_arr = resp_json
             .get("unix_seconds")
             .and_then(|v| v.as_array())
@@ -625,39 +649,41 @@ impl EnergyChartsFdw {
             .and_then(|v| v.as_array())
             .ok_or("missing or invalid 'wind_offshore_share' array")?;
 
-        // Convert arrays to Rust vectors - keep original lengths
-        let unix_seconds: Vec<i64> = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
+        // Convert arrays to Rust vectors with new field names - keep original lengths
+        let forecast_at: Vec<i64> = unix_seconds_arr.iter().filter_map(|v| v.as_i64()).collect();
 
-        let ren_share: Vec<f64> = ren_share_arr.iter().filter_map(|v| v.as_f64()).collect();
+        let renewable_share_percent: Vec<f64> =
+            ren_share_arr.iter().filter_map(|v| v.as_f64()).collect();
 
-        let solar_share: Vec<f64> = solar_share_arr.iter().filter_map(|v| v.as_f64()).collect();
+        let solar_share_percent: Vec<f64> =
+            solar_share_arr.iter().filter_map(|v| v.as_f64()).collect();
 
-        let wind_onshore_share: Vec<f64> =
+        let wind_onshore_share_percent: Vec<f64> =
             wind_onshore_arr.iter().filter_map(|v| v.as_f64()).collect();
 
-        let wind_offshore_share: Vec<f64> = wind_offshore_arr
+        let wind_offshore_share_percent: Vec<f64> = wind_offshore_arr
             .iter()
             .filter_map(|v| v.as_f64())
             .collect();
 
         // Log if solar_share is shorter (expected: ~74 vs 96 after sunset)
-        if solar_share.len() < unix_seconds.len() {
+        if solar_share_percent.len() < forecast_at.len() {
             utils::report_info(&format!(
                 "Solar data available for {} of {} forecast hours (no sunlight after index {})",
-                solar_share.len(),
-                unix_seconds.len(),
-                solar_share.len() - 1
+                solar_share_percent.len(),
+                forecast_at.len(),
+                solar_share_percent.len() - 1
             ));
         }
 
         // Store all arrays at their original lengths
         // solar_share will be shorter - we'll return NULL for missing indices in get_cell_value()
-        self.data = EndpointData::RenShareForecast {
-            unix_seconds,
-            ren_share,
-            solar_share,
-            wind_onshore_share,
-            wind_offshore_share,
+        self.data = EndpointData::RenewableShareForecast {
+            forecast_at,
+            renewable_share_percent,
+            solar_share_percent,
+            wind_onshore_share_percent,
+            wind_offshore_share_percent,
         };
 
         Ok(())
@@ -689,7 +715,7 @@ impl EnergyChartsFdw {
 
         // 4. Pre-allocate vectors with estimated size
         let estimated_rows = unix_seconds_arr.len() * production_types_arr.len();
-        let mut unix_seconds_flat = Vec::with_capacity(estimated_rows);
+        let mut observed_at_flat = Vec::with_capacity(estimated_rows);
         let mut production_type_flat = Vec::with_capacity(estimated_rows);
         let mut power_mw_flat = Vec::with_capacity(estimated_rows);
 
@@ -729,7 +755,7 @@ impl EnergyChartsFdw {
 
                 // Only add row if power value exists (skip NULL values)
                 if let Some(power_value) = power {
-                    unix_seconds_flat.push(ts);
+                    observed_at_flat.push(ts);
                     production_type_flat.push(name.to_string());
                     power_mw_flat.push(power_value);
                 } else {
@@ -739,11 +765,11 @@ impl EnergyChartsFdw {
         }
 
         // 6. Capture metrics before moving data
-        let total_rows = unix_seconds_flat.len();
+        let total_rows = observed_at_flat.len();
 
         // 7. Store flattened data
         self.data = EndpointData::PublicPower {
-            unix_seconds: unix_seconds_flat,
+            observed_at: observed_at_flat,
             production_type: production_type_flat,
             power_mw: power_mw_flat,
         };
@@ -779,7 +805,7 @@ impl EnergyChartsFdw {
 
         // 3. Pre-allocate vectors with estimated size
         let estimated_rows = time_arr.len() * production_types_arr.len();
-        let mut year_flat = Vec::with_capacity(estimated_rows);
+        let mut data_year_flat = Vec::with_capacity(estimated_rows);
         let mut production_type_flat = Vec::with_capacity(estimated_rows);
         let mut capacity_gw_flat = Vec::with_capacity(estimated_rows);
 
@@ -814,7 +840,7 @@ impl EnergyChartsFdw {
 
                 // Only add row if capacity value exists (skip NULL values)
                 if let Some(capacity_value) = capacity {
-                    year_flat.push(year.to_string());
+                    data_year_flat.push(year.to_string());
                     production_type_flat.push(name.to_string());
                     capacity_gw_flat.push(capacity_value);
                 } else {
@@ -824,11 +850,11 @@ impl EnergyChartsFdw {
         }
 
         // 5. Capture metrics before moving data
-        let total_rows = year_flat.len();
+        let total_rows = data_year_flat.len();
 
         // 6. Store flattened data
         self.data = EndpointData::InstalledPower {
-            year: year_flat,
+            data_year: data_year_flat,
             production_type: production_type_flat,
             capacity_gw: capacity_gw_flat,
         };
@@ -887,7 +913,7 @@ impl EnergyChartsFdw {
 
             // Use .get() for safe bounds checking
             if let Some(forecast_value) = forecast_values_arr.get(idx).and_then(|v| v.as_f64()) {
-                self.unix_seconds_accumulator.push(ts);
+                self.forecast_at_accumulator.push(ts);
                 self.production_type_accumulator
                     .push(production_type.to_string());
                 self.forecast_mw_accumulator.push(forecast_value);
@@ -998,10 +1024,10 @@ impl Guest for EnergyChartsFdw {
                 this.postal_code = Self::extract_qual_string(&quals, "postal_code");
             }
             EndpointType::Price => {
-                this.bzn =
-                    Self::extract_qual_string(&quals, "bzn").unwrap_or_else(|| "DE-LU".to_string());
+                this.bidding_zone_code = Self::extract_qual_string(&quals, "bidding_zone_code")
+                    .unwrap_or_else(|| "DE-LU".to_string());
             }
-            EndpointType::RenShareForecast => {
+            EndpointType::RenewableShareForecast => {
                 this.country = Self::extract_qual_string(&quals, "country")
                     .unwrap_or_else(|| "de".to_string());
             }
@@ -1090,11 +1116,11 @@ impl Guest for EnergyChartsFdw {
     ) -> Result<Vec<String>, FdwError> {
         // Generate schemas for all supported endpoints
         let ret = vec![
-            // Signal endpoint (v0.2.0 - removed substitute and deprecated)
+            // Signal endpoint (v0.6.0 - standards compliant)
             format!(
                 r#"create foreign table if not exists signal (
-                unix_seconds bigint,
-                share numeric,
+                observed_at timestamp with time zone,
+                renewable_share_percent numeric,
                 signal integer,
                 country text,
                 postal_code text
@@ -1104,37 +1130,37 @@ impl Guest for EnergyChartsFdw {
             )"#,
                 stmt.server_name,
             ),
-            // Price endpoint
+            // Price endpoint (v0.6.0 - standards compliant)
             format!(
                 r#"create foreign table if not exists price (
-                unix_seconds bigint,
-                price numeric,
-                bzn text
+                observed_at timestamp with time zone,
+                price_eur_per_mwh numeric,
+                bidding_zone_code text
             )
             server {} options (
                 object 'price'
             )"#,
                 stmt.server_name,
             ),
-            // Renewable share forecast endpoint
+            // Renewable share forecast endpoint (v0.6.0 - TABLE RENAMED + standards compliant)
             format!(
-                r#"create foreign table if not exists ren_share_forecast (
-                unix_seconds bigint,
-                ren_share numeric,
-                solar_share numeric,
-                wind_onshore_share numeric,
-                wind_offshore_share numeric,
+                r#"create foreign table if not exists renewable_share_forecast (
+                forecast_at timestamp with time zone,
+                renewable_share_percent numeric,
+                solar_share_percent numeric,
+                wind_onshore_share_percent numeric,
+                wind_offshore_share_percent numeric,
                 country text
             )
             server {} options (
-                object 'ren_share_forecast'
+                object 'renewable_share_forecast'
             )"#,
                 stmt.server_name,
             ),
-            // Public power endpoint
+            // Public power endpoint (v0.6.0 - standards compliant)
             format!(
                 r#"create foreign table if not exists public_power (
-                unix_seconds bigint,
+                observed_at timestamp with time zone,
                 production_type text,
                 power_mw numeric,
                 country text
@@ -1144,10 +1170,10 @@ impl Guest for EnergyChartsFdw {
             )"#,
                 stmt.server_name,
             ),
-            // Installed power endpoint
+            // Installed power endpoint (v0.6.0 - standards compliant)
             format!(
                 r#"create foreign table if not exists installed_power (
-                year text,
+                data_year text,
                 production_type text,
                 capacity_gw numeric,
                 country text
@@ -1157,10 +1183,10 @@ impl Guest for EnergyChartsFdw {
             )"#,
                 stmt.server_name,
             ),
-            // Public power forecast endpoint
+            // Public power forecast endpoint (v0.6.0 - standards compliant)
             format!(
                 r#"create foreign table if not exists public_power_forecast (
-                unix_seconds bigint,
+                forecast_at timestamp with time zone,
                 production_type text,
                 forecast_mw numeric,
                 country text

@@ -1,10 +1,12 @@
 # Installed Power Endpoint
 
 **Endpoint:** `installed_power`
-**Status:** ✅ Production Ready (v0.4.0)
+**Status:** ✅ Production Ready (v0.6.0)
 **API:** https://api.energy-charts.info/installed_power
 
 Historical and projected installed capacity data (2002-2030). Returns annual capacity snapshots.
+
+⚠️ **v0.6.0 Breaking Changes**: Column names changed for standards compliance. See [MIGRATION.md](../../MIGRATION.md).
 
 ## Schema
 
@@ -12,10 +14,11 @@ Historical and projected installed capacity data (2002-2030). Returns annual cap
 CREATE FOREIGN TABLE fdw_energy_charts.installed_power (
   data_year text,
   production_type text,
-  capacity_mw numeric
+  capacity_gw numeric,
+  country text
 )
 SERVER energy_charts_server
-OPTIONS (object 'installed_power', rowid_column 'data_year');
+OPTIONS (object 'installed_power');
 ```
 
 ## Columns
@@ -24,7 +27,8 @@ OPTIONS (object 'installed_power', rowid_column 'data_year');
 |--------|------|-------------|--------|
 | `data_year` | text | Year as string ('2002'-'2030') | Required |
 | `production_type` | text | Energy source type | Required |
-| `capacity_mw` | numeric | Installed capacity in MW | Always positive |
+| `capacity_gw` | numeric | Installed capacity in GW | Always positive |
+| `country` | text | Country code | Required, default: 'de' |
 
 ### Production Types (17)
 
@@ -38,6 +42,7 @@ OPTIONS (object 'installed_power', rowid_column 'data_year');
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
+| `country` | text | No | 'de' | Country code (de, at, etc.) |
 | `production_type` | text | No | All types | Filter by energy source |
 | `data_year` | text | No | All years | Filter by specific year |
 
@@ -47,7 +52,7 @@ OPTIONS (object 'installed_power', rowid_column 'data_year');
 
 ```sql
 -- All historical data (sparse: ~343 rows)
-SELECT * FROM fdw_energy_charts.installed_power;
+SELECT * FROM fdw_energy_charts.installed_power WHERE country = 'de';
 
 -- Specific year
 SELECT * FROM fdw_energy_charts.installed_power
@@ -62,7 +67,7 @@ ORDER BY data_year;
 SELECT
   data_year,
   production_type,
-  ROUND(capacity_mw / 1000, 1) as capacity_gw
+  ROUND(capacity_gw / 1000, 1) as capacity_gw
 FROM fdw_energy_charts.installed_power
 WHERE production_type IN ('Solar', 'Wind onshore', 'Wind offshore')
   AND data_year BETWEEN '2015' AND '2023'

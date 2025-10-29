@@ -1,34 +1,38 @@
 # Signal Endpoint
 
 **Endpoint:** `signal`
-**Status:** ✅ Production Ready (v0.2.0)
+**Status:** ✅ Production Ready (v0.6.0)
 **API:** https://api.energy-charts.info/signal
 
 Traffic light system for optimal electricity usage based on renewable energy availability. Returns 96 time series data points (15-minute intervals over 24 hours).
+
+⚠️ **v0.6.0 Breaking Changes**: Column names changed for standards compliance. See [MIGRATION.md](../../MIGRATION.md).
 
 ## Schema
 
 ```sql
 CREATE FOREIGN TABLE fdw_energy_charts.signal (
-  unix_seconds bigint,
-  share numeric,
+  observed_at timestamp with time zone,
+  renewable_share_percent numeric,
   signal integer,
   country text,
   postal_code text
 )
 SERVER energy_charts_server
-OPTIONS (object 'signal', rowid_column 'unix_seconds');
+OPTIONS (object 'signal');
 ```
 
 ## Columns
 
 | Column | Type | Description | Values |
 |--------|------|-------------|--------|
-| `unix_seconds` | bigint | Unix timestamp (15-min intervals) | Required |
-| `share` | numeric | Renewable energy share (%) | 0-100 |
+| `observed_at` | timestamptz | Observation timestamp (15-min intervals) | Native PostgreSQL timestamp with timezone |
+| `renewable_share_percent` | numeric | Renewable energy share (%) | 0-100 |
 | `signal` | integer | Traffic light indicator | -1, 0, 1, 2 |
 | `country` | text | ISO 3166-1 alpha-2 country code | Required, default: 'de' |
 | `postal_code` | text | Location-specific postal code | Optional |
+
+**Note**: v0.6.0 uses native TIMESTAMPTZ, enabling temporal operations like `INTERVAL`, `EXTRACT`, and date arithmetic.
 
 ### Signal Values
 
